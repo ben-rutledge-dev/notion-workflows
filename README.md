@@ -26,6 +26,13 @@ Ticket numbers in these lines, including ones carried over or typed by hand, bec
 
 A page's "Summary added" checkbox is ticked once it's filled, and ticked pages are skipped, so re-runs never add anything twice. Untick it to fill a page again. Azure DevOps is only ever read.
 
+The same run also looks after two meetings kept in the same database, so they show on the same calendar. Each uses its own Notion template for its headings:
+
+- **Weekly internal meeting** ("Internal meeting DD/MM", Tuesdays, from the template with "internal meeting" in its name): a summary of issues since the previous meeting, with examples, under "Issues". Other headings, like Positives, are left for you.
+- **Sprint retro** ("Sprint N retro", the first Wednesday after the sprint ends, from the template with "retro" in its name): general points with examples under its "What went well", "What didn't go well" and "What we can improve" headings, covering the whole sprint.
+
+A clean meeting page is created early (the day after the previous weekly meeting, or when a sprint starts) so notes can be added as things happen. The summary is added the evening before the meeting, after anything already written. Pages are found by title, so moving a meeting to another day on the calendar is fine. Summaries draw on the period's standup pages and Azure DevOps activity.
+
 ```sh
 npx tsx workflows/create-standup/index.ts
 # Log what would be added without writing to Notion, for a chosen day:

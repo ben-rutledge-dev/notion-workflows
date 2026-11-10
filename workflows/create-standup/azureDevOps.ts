@@ -25,6 +25,14 @@ export interface WorkItemActivity {
   comments: string[];
 }
 
+// A sprint (iteration) and its dates, from the project's default team.
+export interface Sprint {
+  name: string;
+  number: number | null;
+  start: string;
+  finish: string;
+}
+
 // A ticket's current status, with its latest comments from anyone.
 export interface TicketStatus {
   id: number;
@@ -63,6 +71,11 @@ const MAX_IDS_PER_REQUEST = 200;
 const UPDATES_PAGE_SIZE = 200;
 const WIQL_PATH = "/_apis/wit/wiql";
 const FIELDS = "System.Title,System.WorkItemType,System.State,System.Tags";
+// Network errors and busy responses (429, 5xx) are retried after each of
+// these delays, unless Azure DevOps says how long to wait.
+const RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const parseTags = (value: unknown): string[] =>
   typeof value === "string"
@@ -88,16 +101,36 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
       throw new Error(`Refusing to send a POST to ${path}: only WIQL queries may use POST`);
     }
 
-    const res = await fetch(`https://dev.azure.com/${encodeURIComponent(org)}${path}`, {
-      method,
-      headers: {
-        Authorization: authorization,
-        Accept: "application/json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: "manual",
-    });
+    const send = () =>
+      fetch(`https://dev.azure.com/${encodeURIComponent(org)}${path}`, {
+        method,
+        headers: {
+          Authorization: authorization,
+          Accept: "application/json",
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: "manual",
+      });
+
+    let res: Response | undefined;
+    for (let attempt = 0; ; attempt++) {
+      const delay = RETRY_DELAYS_MS[attempt];
+      try {
+        res = await send();
+      } catch (err) {
+        if (delay === undefined) throw err;
+        logger.alert(`Azure DevOps request failed (${err instanceof Error ? err.message : err}), retrying in ${delay / 1000}s`);
+        await sleep(delay);
+        continue;
+      }
+      const busy = res.status === 429 || res.status >= 500;
+      if (!busy || delay === undefined) break;
+      const retryAfter = Number(res.headers.get("Retry-After"));
+      const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : delay;
+      logger.alert(`Azure DevOps returned ${res.status}, retrying in ${wait / 1000}s`);
+      await sleep(wait);
+    }
 
     // An invalid or expired PAT often gets a 203 or a redirect to a sign-in
     // page instead of a 401, so anything other than a 200 is a failure.
@@ -149,14 +182,14 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
     }
   };
 
-  // Work items where I changed the state or commented on activityDate.
-  // Items with no such activity are left out.
-  const getActivity = async (activityDate: string): Promise<WorkItemActivity[]> => {
+  // Work items where I changed the state or commented between fromDate and
+  // toDate, inclusive. Items with no such activity are left out.
+  const getActivity = async (fromDate: string, toDate = fromDate): Promise<WorkItemActivity[]> => {
     const myId = await getMyId();
     // Changed since the day before (slack for Azure DevOps' own timezone
     // handling) and changed by me at some point. Exact filtering is below.
     const ids = await queryIds(
-      `[System.ChangedDate] >= '${addDays(activityDate, -1)}' AND EVER [System.ChangedBy] = @Me`
+      `[System.ChangedDate] >= '${addDays(fromDate, -1)}' AND EVER [System.ChangedBy] = @Me`
     );
     logger.info(`Azure DevOps returned ${ids.length} candidate work item(s)`);
     const items = await getWorkItems(ids);
@@ -171,11 +204,9 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
       // happened, so the change time comes from System.ChangedDate.
       const mine = (await getUpdates(id)).filter((u) => {
         const changedAt = u.fields?.["System.ChangedDate"]?.newValue;
-        return (
-          u.revisedBy?.id === myId &&
-          typeof changedAt === "string" &&
-          toLocalIsoDate(new Date(changedAt)) === activityDate
-        );
+        if (u.revisedBy?.id !== myId || typeof changedAt !== "string") return false;
+        const day = toLocalIsoDate(new Date(changedAt));
+        return day >= fromDate && day <= toDate;
       });
 
       const stateChanges: StateChange[] = [];
@@ -209,9 +240,8 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
       });
     }
 
-    logger.info(
-      `${activity.length} work item(s) had state changes or comments by you on ${activityDate}, ${skipped} had none`
-    );
+    const period = fromDate === toDate ? `on ${fromDate}` : `from ${fromDate} to ${toDate}`;
+    logger.info(`${activity.length} work item(s) had state changes or comments by you ${period}, ${skipped} had none`);
     return activity;
   };
 
@@ -276,5 +306,22 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
   const workItemUrl = (id: number): string =>
     `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${id}`;
 
-  return { getActivity, getBlockedItems, getTicketStatuses, getTitles, workItemUrl };
+  const getSprints = async (): Promise<Sprint[]> => {
+    const data = await request<{
+      value?: Array<{ name: string; attributes?: { startDate?: string | null; finishDate?: string | null } }>;
+    }>(`/${encodeURIComponent(project)}/_apis/work/teamsettings/iterations?api-version=${API_VERSION}`);
+    return (data.value ?? [])
+      .filter((i) => i.attributes?.startDate && i.attributes?.finishDate)
+      .map((i) => {
+        const number = i.name.match(/Sprint\s+(\d+)/i);
+        return {
+          name: i.name,
+          number: number ? Number(number[1]) : null,
+          start: i.attributes!.startDate!.slice(0, 10),
+          finish: i.attributes!.finishDate!.slice(0, 10),
+        };
+      });
+  };
+
+  return { getActivity, getBlockedItems, getSprints, getTicketStatuses, getTitles, workItemUrl };
 };

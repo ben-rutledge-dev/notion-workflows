@@ -8,6 +8,7 @@ import { logger } from "utils/logger";
 import { SCHEDULED_RUN_LOOKBACK_HOURS, SECTIONS, SUMMARY_ADDED_PROPERTY, TEMPLATE_WAIT } from "./config";
 import { createAzureDevOpsClient, type TicketStatus } from "./azureDevOps";
 import { summarizeActivity } from "./summarize";
+import { runMeetings } from "./meetings";
 import { planBlockers, ticketIds } from "./blockers";
 import {
   appendToSection,
@@ -17,6 +18,7 @@ import {
   getDataSourceId,
   isSummaryAdded,
   markSummaryAdded,
+  pageTitle,
   readSection,
   linkTicketsInRichText,
   textWithTicketLinks,
@@ -85,11 +87,6 @@ const NO_WAIT: WaitOptions = { retries: 1, delayMs: 0 };
 const titleFor = (isoDate: string): string => {
   const [, month, day] = isoDate.split("-");
   return `Standup ${day}/${month}`;
-};
-
-const pageTitle = (page: PageObjectResponse): string => {
-  const name = page.properties.Name;
-  return name?.type === "title" ? name.title.map((t: { plain_text: string }) => t.plain_text).join("") : page.id;
 };
 
 // Today, except for a scheduled run, which summarises the day it was due on
@@ -273,9 +270,14 @@ const run = async (): Promise<void> => {
     logger.success(`${next.created ? "Created clean page" : "Found"} "${pageTitle(next.page)}": ${next.page.url}`);
   }
 
-  if (fillError) {
-    throw new Error(`Standup summary step failed: ${fillError.message}`);
-  }
+  // 3. Weekly internal meeting and sprint retro pages.
+  const meetingErrors = await runMeetings({ notion, dataSourceId, ai, azureDevOps, dryRun: DRY_RUN }, activityDate);
+
+  const problems = [
+    ...(fillError ? [`Standup summary step failed: ${fillError.message}`] : []),
+    ...meetingErrors.map((e) => `Meeting step failed: ${e.message}`),
+  ];
+  if (problems.length > 0) throw new Error(problems.join("; "));
 };
 
 try {

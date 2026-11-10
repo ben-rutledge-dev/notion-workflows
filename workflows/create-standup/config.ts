@@ -10,6 +10,43 @@ export const SECTIONS = {
   blockers: "Blocker",
 } as const;
 
+// Standup pages are titled "Standup DD/MM", and the standup template's name
+// starts with this too. Other pages and templates in the database, such as
+// meeting notes, are ignored.
+export const STANDUP_TITLE_PREFIX = "Standup";
+
+// Meeting pages in the same database. Each one's headings come from its own
+// Notion template, found by name. The job creates a clean page early so
+// notes can be added as things happen, then adds a summary the evening
+// before the meeting, after anything already written. Pages are found by
+// title, so a meeting can be moved to another day on the calendar.
+export const MEETINGS = {
+  // Weekly internal dev team meeting, on Tuesdays. Covers the time since the
+  // previous one.
+  weekly: {
+    titlePrefix: "Internal meeting",
+    templateNameIncludes: "internal meeting",
+    weekday: 2,
+    // The summary goes under this heading. Others, like Positives, are left
+    // for you.
+    issuesHeading: "Issues",
+  },
+  // Sprint retro, on the first Wednesday after the sprint ends, titled
+  // "Sprint 16 retro". Covers the whole sprint.
+  retro: {
+    templateNameIncludes: "retro",
+    weekday: 3,
+    headings: {
+      wentWell: "went well",
+      didntGoWell: "go well",
+      improve: "improve",
+    },
+  },
+} as const;
+
+// Examples shown under each meeting point.
+export const MAX_EXAMPLES_PER_POINT = 3;
+
 // Checkbox property on the Standups database. The job ticks it once a page
 // is filled and skips pages where it's already ticked, so re-runs (local or
 // on GitHub) never add things twice. Untick it to fill a page again.
