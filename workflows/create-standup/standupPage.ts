@@ -94,6 +94,10 @@ export interface TicketLink {
   url: string;
 }
 
+// "#1234" is a ticket and "!1234" is a pull request, as in Azure DevOps.
+export type ReferenceKind = "ticket" | "pullRequest";
+export type LinkLookup = (id: number, kind: ReferenceKind) => TicketLink | undefined;
+
 // Length of the ticket title if it's already written straight after the
 // ticket number, plain or in quotes or brackets, so it isn't repeated.
 const repeatedTitleLength = (after: string, title?: string): number => {
@@ -109,16 +113,13 @@ const repeatedTitleLength = (after: string, title?: string): number => {
   return 0;
 };
 
-// Turns each "#1234" in a line into a link reading "#1234 Title". Tickets
-// with no link info are left as plain text.
-export const textWithTicketLinks = (
-  text: string,
-  linkFor: (id: number) => TicketLink | undefined
-): RichText[] => {
+// Turns each "#1234" ticket or "!1234" pull request in a line into a link
+// reading "#1234 Title". References with no link info stay plain text.
+export const textWithTicketLinks = (text: string, linkFor: LinkLookup): RichText[] => {
   const parts: RichText[] = [];
   let last = 0;
-  for (const match of text.matchAll(/#(\d+)/g)) {
-    const link = linkFor(Number(match[1]));
+  for (const match of text.matchAll(/([#!])(\d+)/g)) {
+    const link = linkFor(Number(match[2]), match[1] === "#" ? "ticket" : "pullRequest");
     if (!link) continue;
     const start = match.index ?? 0;
     if (start > last) parts.push({ type: "text", text: { content: text.slice(last, start) } });
@@ -133,10 +134,7 @@ export const textWithTicketLinks = (
 // Applies textWithTicketLinks to existing rich text, such as a line carried
 // over from an earlier standup. Text that's already a link is left alone,
 // and bold, italics and other formatting are kept.
-export const linkTicketsInRichText = (
-  richText: RichText[],
-  linkFor: (id: number) => TicketLink | undefined
-): RichText[] =>
+export const linkTicketsInRichText = (richText: RichText[], linkFor: LinkLookup): RichText[] =>
   richText.flatMap((part) =>
     part.text.link
       ? [part]

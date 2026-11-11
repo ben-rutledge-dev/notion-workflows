@@ -7,7 +7,7 @@ import { logger } from "utils/logger";
 // Workflow
 import { SCHEDULED_RUN_LOOKBACK_HOURS, SECTIONS, SUMMARY_ADDED_PROPERTY, TEMPLATE_WAIT } from "./config";
 import { createAzureDevOpsClient, type TicketStatus } from "./azureDevOps";
-import { summarizeActivity } from "./summarize";
+import { foldTasks, summarizeActivity } from "./summarize";
 import { runMeetings } from "./meetings";
 import { planBlockers, ticketIds } from "./blockers";
 import {
@@ -22,6 +22,7 @@ import {
   readSection,
   linkTicketsInRichText,
   textWithTicketLinks,
+  type LinkLookup,
   type NewItem,
   type Section,
   type WaitOptions,
@@ -158,13 +159,18 @@ const fillStandupPage = async (
   let blockerItems: NewItem[];
   let stepError: Error | undefined;
   try {
-    const activity = await azureDevOps.getActivity(activityDate);
+    // Tasks are folded into their user stories, so lines name the story.
+    const { activity, pullRequests } = await foldTasks(
+      azureDevOps,
+      await azureDevOps.getActivity(activityDate),
+      await azureDevOps.getPullRequestActivity(activityDate)
+    );
     const blockedItems = await azureDevOps.getBlockedItems();
     const tickets = new Map<number, TicketStatus>(blockedItems.map((t) => [t.id, t]));
     const referenced = previousBlockers.lines.flatMap((l) => ticketIds(l.text)).filter((id) => !tickets.has(id));
     for (const [id, status] of await azureDevOps.getTicketStatuses(referenced)) tickets.set(id, status);
 
-    const bullets = await summarizeActivity(ai, activity, target.done.lines.map((l) => l.text));
+    const bullets = await summarizeActivity(ai, activity, pullRequests, target.done.lines.map((l) => l.text));
 
     const plan = await planBlockers(ai, {
       previous: previousBlockers.lines.map((l) => l.text),
@@ -174,11 +180,13 @@ const fillStandupPage = async (
       activity,
     });
 
-    // Link every ticket number in the new lines as "#1234 Title".
+    // Link every ticket and pull request number in the new lines as
+    // "#1234 Title" or "!1234 Title".
     const titles = new Map<number, string>([
       ...activity.map((a): [number, string] => [a.id, a.title]),
       ...[...tickets.values()].map((t): [number, string] => [t.id, t.title]),
     ]);
+    const prLinks = new Map(pullRequests.map((pr) => [pr.id, { title: pr.title, url: pr.url }]));
     const carriedTodoText = todoItems.map((item) => item.richText.map((t) => t.text.content).join(""));
     const missing = [...bullets, ...plan.added, ...carriedTodoText]
       .flatMap(ticketIds)
@@ -186,9 +194,11 @@ const fillStandupPage = async (
     if (missing.length > 0) {
       for (const [id, title] of await azureDevOps.getTitles(missing)) titles.set(id, title);
     }
-    // Ticket numbers that don't exist in Azure DevOps stay as plain text.
-    const linkFor = (id: number) =>
-      titles.has(id) ? { title: titles.get(id), url: azureDevOps.workItemUrl(id) } : undefined;
+    // Numbers that don't match a known ticket or pull request stay plain text.
+    const linkFor: LinkLookup = (id, kind) => {
+      if (kind === "pullRequest") return prLinks.get(id);
+      return titles.has(id) ? { title: titles.get(id), url: azureDevOps.workItemUrl(id) } : undefined;
+    };
     const linked = (text: string) => textWithTicketLinks(text, linkFor);
     for (const item of todoItems) item.richText = linkTicketsInRichText(item.richText, linkFor);
 

@@ -15,7 +15,7 @@ import { logger } from "utils/logger";
 import { MAX_EXAMPLES_PER_POINT, MEETINGS, SECTIONS, STANDUP_TITLE_PREFIX, TEMPLATE_WAIT } from "./config";
 import { ticketIds } from "./blockers";
 import { askForJson, bulletList, loadPrompt } from "./gemini";
-import { describeActivity, MAX_LINE_LENGTH } from "./summarize";
+import { describeActivity, describePullRequests, foldTasks, MAX_LINE_LENGTH } from "./summarize";
 import {
   appendToSection,
   createPageFromTemplate,
@@ -27,7 +27,9 @@ import {
   pageTitle,
   readSection,
   textWithTicketLinks,
+  type LinkLookup,
   type NewItem,
+  type TicketLink,
   type Section,
   type WaitOptions,
 } from "./standupPage";
@@ -135,7 +137,9 @@ export const ensureRetroPage = async (
 interface PeriodMaterial {
   standups: string;
   activity: string;
+  pullRequests: string;
   titles: Map<number, string>;
+  prLinks: Map<number, TicketLink>;
 }
 
 // Everything on the standup pages for the period, plus Azure DevOps activity.
@@ -158,13 +162,21 @@ const gatherPeriod = async (ctx: MeetingContext, from: string, to: string): Prom
     if (parts.length > 0) standups.push(`${pageTitle(page)} (${pageDate(page)}):\n${parts.join("\n")}`);
   }
 
-  const activity = await ctx.azureDevOps.getActivity(from, to);
+  const { activity, pullRequests } = await foldTasks(
+    ctx.azureDevOps,
+    await ctx.azureDevOps.getActivity(from, to),
+    await ctx.azureDevOps.getPullRequestActivity(from, to)
+  );
   const titles = new Map(activity.map((a): [number, string] => [a.id, a.title]));
-  logger.info(`Gathered ${pages.length} standup page(s) and ${activity.length} work item(s) from ${from} to ${to}`);
+  logger.info(
+    `Gathered ${pages.length} standup page(s), ${activity.length} work item(s) and ${pullRequests.length} pull request(s) from ${from} to ${to}`
+  );
   return {
     standups: standups.length > 0 ? standups.join("\n\n") : "(none)",
-    activity: describeActivity(activity),
+    activity: describeActivity(activity, pullRequests),
+    pullRequests: describePullRequests(pullRequests),
     titles,
+    prLinks: new Map(pullRequests.map((pr) => [pr.id, { title: pr.title, url: pr.url }])),
   };
 };
 
@@ -190,9 +202,11 @@ const parsePoints = (reply: Record<string, unknown>, key: string): Point[] => {
     .filter((p) => p.point);
 };
 
-// Bullets with their examples nested underneath, ticket numbers linked as
-// "#1234 Title". Titles not already known are looked up.
-const toItems = async (ctx: MeetingContext, points: Point[], titles: Map<number, string>): Promise<NewItem[]> => {
+// Bullets with their examples nested underneath, ticket and pull request
+// numbers linked as "#1234 Title". Ticket titles not already known are
+// looked up.
+const toItems = async (ctx: MeetingContext, points: Point[], material: PeriodMaterial): Promise<NewItem[]> => {
+  const { titles, prLinks } = material;
   const missing = points
     .flatMap((p) => [p.point, ...p.examples])
     .flatMap(ticketIds)
@@ -200,10 +214,11 @@ const toItems = async (ctx: MeetingContext, points: Point[], titles: Map<number,
   if (missing.length > 0) {
     for (const [id, title] of await ctx.azureDevOps.getTitles(missing)) titles.set(id, title);
   }
-  const linked = (text: string) =>
-    textWithTicketLinks(text, (id) =>
-      titles.has(id) ? { title: titles.get(id), url: ctx.azureDevOps.workItemUrl(id) } : undefined
-    );
+  const linkFor: LinkLookup = (id, kind) => {
+    if (kind === "pullRequest") return prLinks.get(id);
+    return titles.has(id) ? { title: titles.get(id), url: ctx.azureDevOps.workItemUrl(id) } : undefined;
+  };
+  const linked = (text: string) => textWithTicketLinks(text, linkFor);
   return points.map((p) => ({
     type: "bulleted_list_item",
     richText: linked(p.point),
@@ -249,11 +264,12 @@ const fillWeekly = async (ctx: MeetingContext, page: PageObjectResponse, today: 
 
   const material = await gatherPeriod(ctx, from, today);
   const prompt = await loadPrompt("weekly-prompt.md", {
+    PULL_REQUESTS: material.pullRequests,
     EXISTING: bulletList(issues.lines.map((l) => l.text)),
     STANDUPS: material.standups,
     ACTIVITY: material.activity,
   });
-  const items = await toItems(ctx, parsePoints(await askForJson(ctx.ai, prompt), "issues"), material.titles);
+  const items = await toItems(ctx, parsePoints(await askForJson(ctx.ai, prompt), "issues"), material);
   logItems(MEETINGS.weekly.issuesHeading, items);
 
   if (ctx.dryRun) return;
@@ -297,6 +313,7 @@ const fillRetro = async (
     section.lines.map((l) => `(${key}) ${l.text}`)
   );
   const prompt = await loadPrompt("retro-prompt.md", {
+    PULL_REQUESTS: material.pullRequests,
     EXISTING: bulletList(existing),
     STANDUPS: material.standups,
     ACTIVITY: material.activity,
@@ -306,7 +323,7 @@ const fillRetro = async (
   const planned: Array<[keyof typeof sections, NewItem[]]> = [];
   const labels = { wentWell: "What went well", didntGoWell: "What didn't go well", improve: "What we can improve" };
   for (const key of Object.keys(sections) as Array<keyof typeof sections>) {
-    const items = await toItems(ctx, parsePoints(reply, key), material.titles);
+    const items = await toItems(ctx, parsePoints(reply, key), material);
     logItems(labels[key], items);
     planned.push([key, items]);
   }

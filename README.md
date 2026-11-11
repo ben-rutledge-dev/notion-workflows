@@ -18,11 +18,11 @@ Keeps a Notion "Standups" database one working day ahead. Each weekday evening i
 
 Filling a page adds, after anything already typed there by hand:
 
-- **What have I done:** a Gemini summary of the day's Azure DevOps activity (state changes and comments you made), as ticked to-dos, leaving out anything you've already written.
+- **What have I done:** a Gemini summary of the day's Azure DevOps activity (state changes and comments you made, and pull requests you opened or that were merged), as ticked to-dos, leaving out anything you've already written.
 - **To-do:** unticked to-dos carried over from the previous standup.
 - **Blockers:** the previous standup's blockers that are still open, plus new ones for your tickets in the current sprint that are in the Blocked state or tagged Blocked, and for things your comments show you're waiting on.
 
-Ticket numbers in these lines, including ones carried over or typed by hand, become links to the ticket in Azure DevOps that show its title, like "#1234 Ticket title".
+Ticket numbers ("#1234") and pull request numbers ("!1234") in these lines, including ones carried over or typed by hand, become links to Azure DevOps that show the title, like "#1234 Ticket title". Summaries name user stories and bugs. Bugs keep their own numbers, and work on tasks and other sub-items is reported against the user story (or bug) they sit under. The Azure DevOps token needs Work Items: Read and Code: Read.
 
 A page's "Summary added" checkbox is ticked once it's filled, and ticked pages are skipped, so re-runs never add anything twice. Untick it to fill a page again. Azure DevOps is only ever read.
 

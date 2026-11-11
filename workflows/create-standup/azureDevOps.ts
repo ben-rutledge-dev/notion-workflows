@@ -14,7 +14,21 @@ import { addDays, htmlToText, toLocalIsoDate } from "./utils";
 export interface StateChange {
   from: string | null;
   to: string;
+  // Set when the change happened on a task and was folded into its story.
+  via?: string;
 }
+
+// The user story (or bug) a task or other sub-item belongs to.
+export interface ParentStory {
+  id: number;
+  title: string;
+  state: string;
+  type: string;
+}
+
+// Work items reported under their own number. Anything else that sits under
+// one of these, such as a task, is reported against that parent instead.
+const REPORTED_TYPES = new Set(["User Story", "Bug"]);
 
 export interface WorkItemActivity {
   id: number;
@@ -23,6 +37,19 @@ export interface WorkItemActivity {
   state: string;
   stateChanges: StateChange[];
   comments: string[];
+}
+
+// A pull request you created, with what happened to it in the period.
+export interface PullRequestActivity {
+  id: number;
+  title: string;
+  repository: string;
+  url: string;
+  isDraft: boolean;
+  opened: boolean;
+  merged: boolean;
+  abandoned: boolean;
+  workItemIds: number[];
 }
 
 // A sprint (iteration) and its dates, from the project's default team.
@@ -70,10 +97,15 @@ const API_VERSION = "7.1";
 const MAX_IDS_PER_REQUEST = 200;
 const UPDATES_PAGE_SIZE = 200;
 const WIQL_PATH = "/_apis/wit/wiql";
-const FIELDS = "System.Title,System.WorkItemType,System.State,System.Tags";
+const FIELDS = "System.Title,System.WorkItemType,System.State,System.Tags,System.Parent";
 // Network errors and busy responses (429, 5xx) are retried after each of
 // these delays, unless Azure DevOps says how long to wait.
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
+const PR_PAGE_SIZE = 100;
+// Pull requests are listed newest first. Paging stops once they were all
+// created this many days before the period, since older ones are unlikely
+// to have been merged in it.
+const PR_LOOKBACK_DAYS = 60;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -296,6 +328,33 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
     return items;
   };
 
+  // For each of these IDs that isn't itself a user story or bug, the user
+  // story or bug it sits under, if any. Stories and bugs aren't included,
+  // so they keep their own numbers.
+  const getParentStories = async (ids: number[]): Promise<Map<number, ParentStory>> => {
+    const stories = new Map<number, ParentStory>();
+    const items = await getWorkItems([...new Set(ids)]);
+    const childParents = new Map<number, number>();
+    for (const [id, item] of items) {
+      const parent = item.fields["System.Parent"];
+      const type = String(item.fields["System.WorkItemType"] ?? "");
+      if (!REPORTED_TYPES.has(type) && typeof parent === "number") childParents.set(id, parent);
+    }
+    const parents = await getWorkItems([...new Set(childParents.values())]);
+    for (const [childId, parentId] of childParents) {
+      const parent = parents.get(parentId);
+      const type = String(parent?.fields["System.WorkItemType"] ?? "");
+      if (!parent || !REPORTED_TYPES.has(type)) continue;
+      stories.set(childId, {
+        id: parentId,
+        title: String(parent.fields["System.Title"] ?? ""),
+        state: String(parent.fields["System.State"] ?? ""),
+        type,
+      });
+    }
+    return stories;
+  };
+
   // Titles for tickets mentioned in generated lines but not already fetched.
   const getTitles = async (ids: number[]): Promise<Map<number, string>> => {
     const items = await getWorkItems([...new Set(ids)]);
@@ -305,6 +364,64 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
   // The ticket's page in the Azure DevOps web app.
   const workItemUrl = (id: number): string =>
     `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_workitems/edit/${id}`;
+
+  // Pull requests you created that were opened, merged or abandoned between
+  // fromDate and toDate, inclusive, with the tickets each one is linked to.
+  const getPullRequestActivity = async (fromDate: string, toDate = fromDate): Promise<PullRequestActivity[]> => {
+    const myId = await getMyId();
+    const inPeriod = (iso?: string | null): boolean => {
+      if (!iso) return false;
+      const day = toLocalIsoDate(new Date(iso));
+      return day >= fromDate && day <= toDate;
+    };
+    const oldest = addDays(fromDate, -PR_LOOKBACK_DAYS);
+
+    interface RawPullRequest {
+      pullRequestId: number;
+      title: string;
+      status: string;
+      isDraft?: boolean;
+      creationDate: string;
+      closedDate?: string | null;
+      repository: { id: string; name: string };
+    }
+    const matching: RawPullRequest[] = [];
+    for (let skip = 0; ; skip += PR_PAGE_SIZE) {
+      const data = await request<{ value?: RawPullRequest[] }>(
+        `/${encodeURIComponent(project)}/_apis/git/pullrequests?searchCriteria.creatorId=${myId}` +
+          `&searchCriteria.status=all&$top=${PR_PAGE_SIZE}&$skip=${skip}&api-version=${API_VERSION}`
+      );
+      const page = data.value ?? [];
+      matching.push(...page.filter((pr) => inPeriod(pr.creationDate) || inPeriod(pr.closedDate)));
+      const last = page.at(-1);
+      if (page.length < PR_PAGE_SIZE || !last || last.creationDate.slice(0, 10) < oldest) break;
+    }
+
+    const activity: PullRequestActivity[] = [];
+    for (const pr of matching) {
+      const links = await request<{ value?: Array<{ id: string }> }>(
+        `/${encodeURIComponent(project)}/_apis/git/repositories/${pr.repository.id}/pullRequests/${pr.pullRequestId}/workitems?api-version=${API_VERSION}`
+      );
+      const closedInPeriod = inPeriod(pr.closedDate);
+      activity.push({
+        id: pr.pullRequestId,
+        title: pr.title,
+        repository: pr.repository.name,
+        url: pullRequestUrl(pr.repository.name, pr.pullRequestId),
+        isDraft: Boolean(pr.isDraft),
+        opened: inPeriod(pr.creationDate),
+        merged: closedInPeriod && pr.status === "completed",
+        abandoned: closedInPeriod && pr.status === "abandoned",
+        workItemIds: (links.value ?? []).map((w) => Number(w.id)),
+      });
+    }
+    const period = fromDate === toDate ? `on ${fromDate}` : `from ${fromDate} to ${toDate}`;
+    logger.info(`${activity.length} of your pull request(s) were opened, merged or abandoned ${period}`);
+    return activity;
+  };
+
+  const pullRequestUrl = (repository: string, id: number): string =>
+    `https://dev.azure.com/${encodeURIComponent(org)}/${encodeURIComponent(project)}/_git/${encodeURIComponent(repository)}/pullrequest/${id}`;
 
   const getSprints = async (): Promise<Sprint[]> => {
     const data = await request<{
@@ -323,5 +440,14 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
       });
   };
 
-  return { getActivity, getBlockedItems, getSprints, getTicketStatuses, getTitles, workItemUrl };
+  return {
+    getActivity,
+    getBlockedItems,
+    getParentStories,
+    getPullRequestActivity,
+    getSprints,
+    getTicketStatuses,
+    getTitles,
+    workItemUrl,
+  };
 };

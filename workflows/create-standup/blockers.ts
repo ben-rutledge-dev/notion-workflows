@@ -30,6 +30,9 @@ export interface BlockerPlan {
 export const ticketIds = (text: string): number[] =>
   [...text.matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
 
+export const pullRequestIds = (text: string): number[] =>
+  [...text.matchAll(/!(\d+)/g)].map((m) => Number(m[1]));
+
 const describeTicket = (t: TicketStatus): string => {
   const lines = [`  #${t.id} [${t.type}] "${t.title}": state ${t.state}${t.tags.length ? `, tags ${t.tags.join(", ")}` : ""}`];
   for (const comment of t.recentComments) lines.push(`    latest comment: ${comment}`);
