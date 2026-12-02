@@ -63,10 +63,11 @@ export const FINISHED_STATES = ["Closed", "Done", "Removed"];
 // How many of a ticket's latest comments are shown to the AI.
 export const RECENT_COMMENTS_PER_ITEM = 3;
 
-// GitHub often starts scheduled runs hours late, sometimes after midnight.
-// A scheduled run summarises the day it was due on, found by looking back
-// this many hours from when it actually starts.
-export const SCHEDULED_RUN_LOOKBACK_HOURS = 12;
+// The nightly run is due at this hour, London time. GitHub often starts
+// scheduled runs many hours late, or drops them, so a scheduled run
+// summarises the latest working day whose evening run is due, whenever it
+// actually starts. A backup morning run catches dropped evening runs.
+export const EVENING_RUN_HOUR = 21;
 
 // Notion applies templates asynchronously after the page is created, so a
 // new page's blocks are polled until the headings show up.

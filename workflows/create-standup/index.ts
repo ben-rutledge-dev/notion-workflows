@@ -5,7 +5,7 @@ import { createAIClient, type AIClient } from "utils/ai";
 import { createNotionClient } from "utils/notion";
 import { logger } from "utils/logger";
 // Workflow
-import { SCHEDULED_RUN_LOOKBACK_HOURS, SECTIONS, SUMMARY_ADDED_PROPERTY, TEMPLATE_WAIT } from "./config";
+import { SECTIONS, SUMMARY_ADDED_PROPERTY, TEMPLATE_WAIT } from "./config";
 import { createAzureDevOpsClient, type TicketStatus } from "./azureDevOps";
 import { foldTasks, summarizeActivity } from "./summarize";
 import { runMeetings } from "./meetings";
@@ -27,7 +27,7 @@ import {
   type Section,
   type WaitOptions,
 } from "./standupPage";
-import { isValidIsoDate, nextWorkingDay, normalizeLine, toLocalIsoDate } from "./utils";
+import { isValidIsoDate, nextWorkingDay, normalizeLine, scheduledActivityDate, toLocalIsoDate } from "./utils";
 
 const PRIVATE_INTEGRATION_TOKEN = process.env.PRIVATE_INTEGRATION_TOKEN;
 const DATABASE_ID = process.env.STANDUPS_DATABASE_ID;
@@ -90,13 +90,9 @@ const titleFor = (isoDate: string): string => {
   return `Standup ${day}/${month}`;
 };
 
-// Today, except for a scheduled run, which summarises the day it was due on
-// even if GitHub starts it after midnight. An evening run due at 21:07 that
-// starts at 01:54 still counts as the previous day.
-const defaultActivityDate = (): string => {
-  const lookbackMs = IS_SCHEDULED_RUN ? SCHEDULED_RUN_LOOKBACK_HOURS * 60 * 60 * 1000 : 0;
-  return toLocalIsoDate(new Date(Date.now() - lookbackMs));
-};
+// Today, except for a scheduled run (see scheduledActivityDate).
+const defaultActivityDate = (): string =>
+  IS_SCHEDULED_RUN ? scheduledActivityDate(new Date()) : toLocalIsoDate(new Date());
 
 const logPlanned = (heading: string, items: NewItem[]): void => {
   logger.info(`"${heading}": ${items.length} item(s) to add`);

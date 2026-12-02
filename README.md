@@ -14,7 +14,7 @@ npx tsx workflows/cleanup-shopping/index.ts
 
 ### Create Standup
 
-Keeps a Notion "Standups" database one working day ahead. Each weekday evening it fills the next working day's page and creates a clean page for the day after, so there's always a page ready to add to during the day. Friday's run fills Monday's page and creates Tuesday's.
+Keeps a Notion "Standups" database one working day ahead. Each weekday evening it fills the next working day's page and creates a clean page for the day after, so there's always a page ready to add to during the day. Friday's run fills Monday's page and creates Tuesday's. GitHub often starts scheduled runs late or drops them, so a backup run follows early the next morning. Whichever runs first fills the pages, and the other finds nothing left to do.
 
 Filling a page adds, after anything already typed there by hand:
 

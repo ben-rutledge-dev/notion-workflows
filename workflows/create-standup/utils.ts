@@ -1,4 +1,4 @@
-import { TIME_ZONE } from "./config";
+import { EVENING_RUN_HOUR, TIME_ZONE } from "./config";
 
 // Formats a moment as a YYYY-MM-DD calendar date in TIME_ZONE.
 export const toLocalIsoDate = (date: Date): string => {
@@ -26,6 +26,19 @@ export const addDays = (isoDate: string, days: number): string => {
 const isWeekend = (isoDate: string): boolean => {
   const day = new Date(`${isoDate}T12:00:00Z`).getUTCDay();
   return day === 0 || day === 6;
+};
+
+// The hour of the day (0 to 23) in TIME_ZONE.
+export const toLocalHour = (date: Date): number =>
+  Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: TIME_ZONE, hour: "2-digit", hourCycle: "h23" }).format(date)
+  );
+
+// The latest working day on or before isoDate.
+export const workingDayOnOrBefore = (isoDate: string): string => {
+  let date = isoDate;
+  while (isWeekend(date)) date = addDays(date, -1);
+  return date;
 };
 
 // The standup after a given day: Friday's work goes on Monday's page.
@@ -62,3 +75,14 @@ export const htmlToText = (html: string): string =>
 // trailing full stop don't count as different items.
 export const normalizeLine = (line: string): string =>
   line.toLowerCase().replace(/\s+/g, " ").replace(/[.!\s]+$/, "").trim();
+
+// Today, except for a scheduled run. That summarises the latest working day
+// whose evening run is due, however late GitHub starts it: a Monday evening
+// run that starts at 10:00 on Tuesday, or the backup run on Tuesday morning,
+// both summarise Monday. Pages already filled are skipped, so running twice
+// for the same day does nothing the second time.
+export const scheduledActivityDate = (now: Date): string => {
+  const today = toLocalIsoDate(now);
+  const dueToday = toLocalHour(now) >= EVENING_RUN_HOUR && workingDayOnOrBefore(today) === today;
+  return dueToday ? today : workingDayOnOrBefore(addDays(today, -1));
+};
