@@ -21,6 +21,7 @@ import {
   createPageFromTemplate,
   findPagesByTitlePrefix,
   findTemplateId,
+  headingLabel,
   isSummaryAdded,
   markSummaryAdded,
   pageDate,
@@ -157,7 +158,7 @@ const gatherPeriod = async (ctx: MeetingContext, from: string, to: string): Prom
     for (const heading of [SECTIONS.done, SECTIONS.todo, SECTIONS.blockers]) {
       const section = await readSection(ctx.notion, page.id, heading, NO_WAIT);
       const lines = section?.lines.map((l) => (l.checked === null ? `- ${l.text}` : `- [${l.checked ? "x" : " "}] ${l.text}`));
-      if (lines && lines.length > 0) parts.push(`  ${heading}:\n${lines.map((l) => `    ${l}`).join("\n")}`);
+      if (lines && lines.length > 0) parts.push(`  ${headingLabel(heading)}:\n${lines.map((l) => `    ${l}`).join("\n")}`);
     }
     if (parts.length > 0) standups.push(`${pageTitle(page)} (${pageDate(page)}):\n${parts.join("\n")}`);
   }

@@ -31,6 +31,9 @@ export const describeActivity = (
           for (const comment of item.comments) {
             lines.push(`  comment added: ${comment}`);
           }
+          for (const change of item.otherChanges ?? []) {
+            lines.push(`  ${change}`);
+          }
           for (const pr of pullRequests.filter((p) => p.workItemIds.includes(item.id))) {
             lines.push(`  pull request !${pr.id} ${pullRequestEvents(pr)}`);
           }
@@ -68,10 +71,11 @@ export const foldTasksIntoStories = (
   for (const item of activity) {
     const story = stories.get(item.id);
     if (!story) {
-      const entry = entryFor(item.id, () => ({ ...item, stateChanges: [], comments: [] }));
+      const entry = entryFor(item.id, () => ({ ...item, stateChanges: [], comments: [], otherChanges: [] }));
       Object.assign(entry, { title: item.title, type: item.type, state: item.state });
       entry.stateChanges.push(...item.stateChanges);
       entry.comments.push(...item.comments);
+      entry.otherChanges.push(...(item.otherChanges ?? []));
       continue;
     }
     const entry = entryFor(story.id, () => ({
@@ -81,10 +85,12 @@ export const foldTasksIntoStories = (
       state: story.state,
       stateChanges: [],
       comments: [],
+      otherChanges: [],
     }));
     const via = `${item.type.toLowerCase()} "${item.title}"`;
     entry.stateChanges.push(...item.stateChanges.map((change) => ({ ...change, via })));
     entry.comments.push(...item.comments.map((comment) => `(on its ${via}) ${comment}`));
+    entry.otherChanges.push(...(item.otherChanges ?? []).map((change) => `(on its ${via}) ${change}`));
   }
 
   return {

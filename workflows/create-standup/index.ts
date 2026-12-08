@@ -22,6 +22,8 @@ import {
   readSection,
   linkTicketsInRichText,
   textWithTicketLinks,
+  headingLabel,
+  type HeadingMatch,
   type LinkLookup,
   type NewItem,
   type Section,
@@ -94,8 +96,8 @@ const titleFor = (isoDate: string): string => {
 const defaultActivityDate = (): string =>
   IS_SCHEDULED_RUN ? scheduledActivityDate(new Date()) : toLocalIsoDate(new Date());
 
-const logPlanned = (heading: string, items: NewItem[]): void => {
-  logger.info(`"${heading}": ${items.length} item(s) to add`);
+const logPlanned = (heading: HeadingMatch, items: NewItem[]): void => {
+  logger.info(`"${headingLabel(heading)}": ${items.length} item(s) to add`);
   for (const item of items) {
     const box = item.type === "to_do" ? (item.checked ? "[x] " : "[ ] ") : "- ";
     const text = item.richText.map((t) => (t.text.link ? `[${t.text.content}]` : t.text.content)).join("");
@@ -103,17 +105,17 @@ const logPlanned = (heading: string, items: NewItem[]): void => {
   }
 };
 
-const readTargetSection = async (page: PageObjectResponse | undefined, heading: string, wait: WaitOptions) => {
+const readTargetSection = async (page: PageObjectResponse | undefined, heading: HeadingMatch, wait: WaitOptions) => {
   if (!page) return EMPTY_SECTION;
   const section = await readSection(notion, page.id, heading, wait);
-  if (!section) throw new Error(`Heading containing "${heading}" not found on "${pageTitle(page)}"`);
+  if (!section) throw new Error(`Heading containing "${headingLabel(heading)}" not found on "${pageTitle(page)}"`);
   return section;
 };
 
 // Fills the standup page for the day after the activity date:
-//   - "What have I done": the day's Azure DevOps summary, as ticked to-dos,
+//   - "Yesterday": the day's Azure DevOps summary, as ticked to-dos,
 //     leaving out anything already written there by hand.
-//   - "To-do": unticked to-dos carried over from the previous standup.
+//   - "Today": unticked to-dos carried over from the previous standup.
 //   - "Blockers": the previous standup's blockers that are still open, plus
 //     new ones from blocked tickets and comments.
 // Items go after anything already in each section. Returns an error if the

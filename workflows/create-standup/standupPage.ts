@@ -55,6 +55,12 @@ interface HeadingLocation {
   index: number;
 }
 
+// A heading to look for: one name, or several (current name first), matched
+// case-insensitively as part of the heading's text.
+export type HeadingMatch = string | readonly string[];
+
+export const headingLabel = (match: HeadingMatch): string => (typeof match === "string" ? match : match[0]);
+
 export interface WaitOptions {
   retries: number;
   delayMs: number;
@@ -381,12 +387,14 @@ export const markSummaryAdded = async (notion: Client, pageId: string): Promise<
 const findHeading = async (
   notion: Client,
   parentId: string,
-  headingText: string,
+  headingText: HeadingMatch,
   depth = 0
 ): Promise<HeadingLocation | null> => {
-  const wanted = headingText.toLowerCase();
+  const wanted = (typeof headingText === "string" ? [headingText] : headingText).map((h) => h.toLowerCase());
   const blocks = await getFullBlocks(notion, parentId);
-  const index = blocks.findIndex((b) => isHeading(b) && blockText(b).toLowerCase().includes(wanted));
+  const index = blocks.findIndex(
+    (b) => isHeading(b) && wanted.some((w) => blockText(b).toLowerCase().includes(w))
+  );
   if (index !== -1) return { heading: blocks[index], parentId, siblings: blocks, index };
 
   if (depth >= MAX_SEARCH_DEPTH) return null;
@@ -405,7 +413,7 @@ const findHeading = async (
 export const readSection = async (
   notion: Client,
   pageId: string,
-  headingText: string,
+  headingText: HeadingMatch,
   { retries, delayMs }: WaitOptions
 ): Promise<Section | null> => {
   let location: HeadingLocation | null = null;

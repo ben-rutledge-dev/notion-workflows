@@ -7,7 +7,9 @@ import {
   BLOCKED_STATE,
   BLOCKED_TAG,
   FINISHED_STATES,
+  MAX_FIELD_TEXT,
   RECENT_COMMENTS_PER_ITEM,
+  TRACKED_FIELDS,
 } from "./config";
 import { addDays, htmlToText, toLocalIsoDate } from "./utils";
 
@@ -37,6 +39,8 @@ export interface WorkItemActivity {
   state: string;
   stateChanges: StateChange[];
   comments: string[];
+  // Reassignments and tracked field changes, such as "reassigned: me -> Sam".
+  otherChanges: string[];
 }
 
 // A pull request you created, with what happened to it in the period.
@@ -87,6 +91,39 @@ interface WorkItemUpdate {
   revisedBy?: { id?: string; displayName?: string };
   fields?: Record<string, FieldChange>;
 }
+
+interface Identity {
+  id?: string;
+  displayName?: string;
+}
+
+// Reassignments and tracked field changes in a day's updates, oldest first.
+// A chain of reassignments collapses into one, and a field edited several
+// times is shown once with its final value.
+const describeOtherChanges = (updates: WorkItemUpdate[], myId: string): string[] => {
+  const person = (who: unknown): string => {
+    const identity = who as Identity | undefined;
+    if (!identity?.displayName) return "nobody";
+    return identity.id === myId ? "me" : identity.displayName;
+  };
+
+  const changes: string[] = [];
+  const assignments = updates.map((u) => u.fields?.["System.AssignedTo"]).filter((a): a is FieldChange => Boolean(a));
+  if (assignments.length > 0) {
+    const from = person(assignments[0].oldValue);
+    const to = person(assignments[assignments.length - 1].newValue);
+    if (from !== to) changes.push(`reassigned: ${from} -> ${to}`);
+  }
+
+  for (const [field, { label, kind }] of Object.entries(TRACKED_FIELDS)) {
+    const values = updates.map((u) => u.fields?.[field]?.newValue).filter((v) => v !== undefined && v !== null && v !== "");
+    if (values.length === 0) continue;
+    const last = values[values.length - 1];
+    const text = kind === "text" ? htmlToText(String(last)).slice(0, MAX_FIELD_TEXT) : String(last);
+    if (text) changes.push(`${label}: ${text}`);
+  }
+  return changes;
+};
 
 interface WorkItem {
   id: number;
@@ -258,7 +295,8 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
         }
       }
 
-      if (stateChanges.length === 0 && comments.length === 0) {
+      const otherChanges = describeOtherChanges(mine, myId);
+      if (stateChanges.length === 0 && comments.length === 0 && otherChanges.length === 0) {
         skipped++;
         continue;
       }
@@ -269,11 +307,12 @@ export const createAzureDevOpsClient = ({ org, project, pat }: AzureDevOpsConfig
         state: String(item.fields["System.State"] ?? ""),
         stateChanges,
         comments,
+        otherChanges,
       });
     }
 
     const period = fromDate === toDate ? `on ${fromDate}` : `from ${fromDate} to ${toDate}`;
-    logger.info(`${activity.length} work item(s) had state changes or comments by you ${period}, ${skipped} had none`);
+    logger.info(`${activity.length} work item(s) had work by you ${period}, ${skipped} had only housekeeping changes or none`);
     return activity;
   };
 

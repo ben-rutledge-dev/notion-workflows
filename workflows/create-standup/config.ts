@@ -4,10 +4,12 @@ export const TIME_ZONE = "Europe/London";
 
 // The page sections, matched case-insensitively as part of any heading, so
 // "Blocker" matches "Blockers/issues".
+// Each section lists its current heading first, then older names, so pages
+// made from earlier versions of the template are still read.
 export const SECTIONS = {
-  done: "What have I done",
-  todo: "To-do",
-  blockers: "Blocker",
+  done: ["Yesterday", "What have I done"],
+  todo: ["Today", "To-do"],
+  blockers: ["Blocker"],
 } as const;
 
 // Standup pages are titled "Standup DD/MM", and the standup template's name
@@ -60,6 +62,20 @@ export const AI_MODEL = "gemini-2.5-flash";
 export const BLOCKED_STATE = "Blocked";
 export const BLOCKED_TAG = "Blocked";
 export const FINISHED_STATES = ["Closed", "Done", "Removed"];
+// Fields whose changes count as your work, besides state and comments, with
+// how each is described to the AI. "text" fields show what you wrote;
+// "value" fields show what you set. Reassignments are always included.
+// Other fields, such as start and finish dates, are ignored.
+export const TRACKED_FIELDS: Record<string, { label: string; kind: "text" | "value" }> = {
+  "Custom.BugType": { label: "bug type (diagnosis) set to", kind: "value" },
+  "Custom.ActualTime": { label: "actual time logged, total hours now", kind: "value" },
+  "Custom.DevNotes_Frontend": { label: "wrote frontend dev notes", kind: "text" },
+  "Microsoft.VSTS.TCM.ReproSteps": { label: "wrote repro steps", kind: "text" },
+  "System.IterationPath": { label: "moved to sprint", kind: "value" },
+};
+// Longest piece of written text passed to the AI per field.
+export const MAX_FIELD_TEXT = 400;
+
 // How many of a ticket's latest comments are shown to the AI.
 export const RECENT_COMMENTS_PER_ITEM = 3;
 
